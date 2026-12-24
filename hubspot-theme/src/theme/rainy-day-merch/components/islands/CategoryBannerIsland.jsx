@@ -1,5 +1,14 @@
 import { useState, useEffect } from 'react';
 import { get } from '../../utils/api';
+import {
+  sameCategory,
+  findCategory,
+  findSubcategory,
+  categoryHref,
+  readCategoryParams,
+  setCategoryParams,
+  onCategoryParamsChange,
+} from '../../utils/categories';
 
 /**
  * CategoryBannerIsland - Dynamic banner that updates based on URL category parameter
@@ -13,27 +22,18 @@ export default function CategoryBannerIsland({
   showSaleBadge = true,
   showFeatures = true,
 }) {
-  const [category, setCategory] = useState('');
+  const [category, setCategory] = useState(null); // null on Shop All
+  const [subcategory, setSubcategory] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [categoryData, setCategoryData] = useState({}); // Store images AND descriptions
+  const [categoryTree, setCategoryTree] = useState([]); // Square images and descriptions, with subcategories
 
   // Fetch category data from Square
   useEffect(() => {
     const fetchCategories = async () => {
       try {
         const data = await get('/square-products');
-
-        // Build map of category name to { image, description }
-        const dataMap = {};
-        data.categories.forEach(cat => {
-          dataMap[cat.name] = {
-            image: cat.image,
-            description: cat.description,
-          };
-        });
-
-        setCategoryData(dataMap);
-        console.log('[CategoryBannerIsland] Category data:', dataMap);
+        setCategoryTree(data.categories || []);
+        console.log('[CategoryBannerIsland] Categories:', data.categories);
       } catch (error) {
         console.error('[CategoryBannerIsland] Error fetching categories:', error);
       }
@@ -42,15 +42,17 @@ export default function CategoryBannerIsland({
     fetchCategories();
   }, []);
 
-  // Read category from URL parameter
+  // Read category and subcategory from the URL, and follow in-place changes
+  // made by the product grid's chips (and back and forward)
   useEffect(() => {
-    const urlParams = new URLSearchParams(window.location.search);
-    const urlCategory = urlParams.get('category');
-    
-    setCategory(urlCategory || 'All Products');
+    const apply = (params) => {
+      setCategory(params.category);
+      setSubcategory(params.subcategory);
+    };
+    apply(readCategoryParams());
     setIsLoading(false);
-    
-    console.log('[CategoryBannerIsland] Category:', urlCategory);
+    console.log('[CategoryBannerIsland] Category:', readCategoryParams());
+    return onCategoryParamsChange(apply);
   }, []);
 
   // ========================================
@@ -91,34 +93,69 @@ export default function CategoryBannerIsland({
     },
   };
 
-  const content = categoryContent[category] || categoryContent['All Products'];
-  const squareData = categoryData[category] || {};
-  
-  // Find override from HubSpot repeater field (if category name matches)
-  const override = categoryOverrides.find(item => item.categoryName === category);
-  
+  const isShopAll = !category;
+  const shopAllContent = categoryContent['All Products'];
+  const contentKey = Object.keys(categoryContent).find((key) => sameCategory(key, category));
+  const content = (!isShopAll && contentKey) ? categoryContent[contentKey] : null;
+  const squareCategory = findCategory(categoryTree, category);
+  const squareSubcategory = subcategory ? findSubcategory(squareCategory, subcategory) : null;
+
+  // Overrides from the HubSpot repeater field match by name. A subcategory
+  // can have its own entry; without one it uses its parent's.
+  const findOverride = (name) => name
+    ? categoryOverrides.find((item) => sameCategory(item.categoryName, name))
+    : null;
+  const override = isShopAll ? findOverride('All Products') : findOverride(category);
+  const subOverride = findOverride(subcategory);
+
+  // The heading is the most specific thing chosen. A category missing from
+  // the table above used to fall back to "Shop All"; it now shows its name.
+  const categoryTitle = content?.title || squareCategory?.name || category;
+  const displayTitle = isShopAll
+    ? shopAllContent.title
+    : subcategory
+      ? squareSubcategory?.name || subcategory
+      : categoryTitle;
+
+  // Description, most specific first: the subcategory's own override or
+  // Square text, then the category's, then the defaults above.
+  const displayDescription =
+    subOverride?.customDescription ||
+    squareSubcategory?.description ||
+    override?.customDescription ||
+    squareCategory?.description ||
+    content?.description ||
+    shopAllContent.description;
+
   // Image, most specific first:
-  //   1. per-category override from the repeater (existing behaviour)
-  //   2. the dedicated Shop All field — that page has no Square category to
+  //   1. the subcategory's override, then its Square image
+  //   2. per-category override from the repeater (existing behaviour)
+  //   3. the dedicated Shop All field — that page has no Square category to
   //      inherit from, which is why it needs its own setting
-  //   3. the Square category image (how category pages normally get theirs)
-  //   4. the dedicated fallback field, for categories with no Square image
-  //   5. a hardcoded default, last resort
-  const isShopAll = category === 'All Products';
-  const displayTitle = content.title;
-  const displayDescription = override?.customDescription || squareData.description || content.description;
+  //   4. the Square category image (how category pages normally get theirs)
+  //   5. the dedicated fallback field, for categories with no Square image
+  //   6. a hardcoded default, last resort
   const imageUrl =
+    subOverride?.customImage?.src ||
+    squareSubcategory?.image ||
     override?.customImage?.src ||
     (isShopAll ? shopAllImage?.src : null) ||
-    squareData.image ||
+    squareCategory?.image ||
     fallbackImage?.src ||
-    content.image;
+    (content ? content.image : shopAllContent.image);
+  const imageAlt =
+    (subOverride?.customImage?.src && subOverride.customImage.alt) ||
+    override?.customImage?.alt ||
+    (isShopAll ? shopAllImage?.alt : null) ||
+    fallbackImage?.alt ||
+    displayTitle;
 
   console.log('[CategoryBannerIsland] Content sources:', {
-    description: override?.customDescription ? 'HubSpot Override' : squareData.description ? 'Square' : 'Default',
-    image: override?.customImage?.src ? 'HubSpot Override'
+    description: (subOverride?.customDescription || override?.customDescription) ? 'HubSpot Override'
+      : (squareSubcategory?.description || squareCategory?.description) ? 'Square' : 'Default',
+    image: (subOverride?.customImage?.src || override?.customImage?.src) ? 'HubSpot Override'
       : (isShopAll && shopAllImage?.src) ? 'HubSpot Shop All field'
-      : squareData.image ? 'Square'
+      : (squareSubcategory?.image || squareCategory?.image) ? 'Square'
       : fallbackImage?.src ? 'HubSpot fallback field'
       : 'Default',
   });
@@ -142,6 +179,34 @@ export default function CategoryBannerIsland({
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-center rounded-3xl overflow-hidden bg-white shadow-2xl">
           {/* Text Content */}
           <div className="px-8 py-16 lg:px-12 lg:py-24">
+            {!isShopAll && (
+              <nav aria-label="Breadcrumb" className="mb-4 text-sm text-gray-600">
+                <ol className="flex flex-wrap items-center gap-1.5">
+                  <li><a href="/shop" className="hover:text-primary">Shop</a></li>
+                  <li aria-hidden="true">/</li>
+                  {subcategory ? (
+                    <>
+                      <li>
+                        <a
+                          href={categoryHref(category)}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            setCategoryParams({ category });
+                          }}
+                          className="hover:text-primary"
+                        >
+                          {categoryTitle}
+                        </a>
+                      </li>
+                      <li aria-hidden="true">/</li>
+                      <li aria-current="page" className="text-gray-900">{displayTitle}</li>
+                    </>
+                  ) : (
+                    <li aria-current="page" className="text-gray-900">{displayTitle}</li>
+                  )}
+                </ol>
+              </nav>
+            )}
             {showSaleBadge && (
               <div className="inline-block px-4 py-1 bg-primary text-white text-sm font-semibold rounded-full mb-6">
                 SALE
@@ -208,10 +273,7 @@ export default function CategoryBannerIsland({
             {imageUrl ? (
               <img
                 src={imageUrl}
-                alt={override?.customImage?.alt
-                  || (isShopAll ? shopAllImage?.alt : null)
-                  || fallbackImage?.alt
-                  || displayTitle}
+                alt={imageAlt}
                 loading="lazy"
                 decoding="async"
                 className="w-full h-full object-cover"

@@ -13,6 +13,7 @@ import { buildOrderTaxes, buildServiceCharges, fetchShippingCents } from './pric
 import { createOrderDeal } from './hubspot.js';
 import { sendOrderConfirmationEmail } from './email.js';
 import { isValidEmailAddress } from './email-address.js';
+import { buildCategoryTree, indexCategories, itemCategoryNames } from './categories.js';
 
 const DEFAULT_PRODUCT_IMAGE =
   'https://images.unsplash.com/photo-1560393464-5c69a73c5770?w=800&auto=format&fit=crop&q=80';
@@ -42,10 +43,6 @@ function setCachedCatalog(data) {
 export function clearCatalogCache() {
   catalogCache.data = null;
   catalogCache.timestamp = null;
-}
-
-function slugify(name) {
-  return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 }
 
 async function fetchAllCatalogPages(cfg, type) {
@@ -123,21 +120,14 @@ export async function handleGetProducts(request, env) {
     const imageMap = {};
     for (const image of images) imageMap[image.id] = image.image_data?.url || null;
 
-    const categoryMap = {};
-    for (const category of categories) {
-      const imageId = category.category_data?.image_ids?.[0];
-      categoryMap[category.id] = {
-        name: category.category_data?.name || 'Uncategorized',
-        image: imageId ? imageMap[imageId] : null,
-      };
-    }
+    const categoryIndex = indexCategories(categories, imageMap);
 
     const products = sellableItems.map((item) => {
       const itemData = item.item_data;
       const variation = itemData.variations?.[0];
       const price = variation?.item_variation_data?.price_money?.amount || 0;
       const categoryId = itemData.reporting_category?.id;
-      const categoryInfo = categoryId ? categoryMap[categoryId] : null;
+      const categoryInfo = categoryId ? categoryIndex.get(categoryId) : null;
       const imageId = itemData.image_ids?.[0];
 
       return {
@@ -146,6 +136,9 @@ export async function handleGetProducts(request, env) {
         name: itemData.name || 'Untitled Product',
         description: itemData.description || '',
         category: categoryInfo?.name || 'Uncategorized',
+        // Every category the item is in, ancestors included, so filtering on
+        // a parent category also finds items filed under its subcategories.
+        categoryNames: itemCategoryNames(categoryIndex, itemData),
         categoryImage: categoryInfo?.image || null,
         price: price / 100,
         image: (imageId ? imageMap[imageId] : null) || DEFAULT_PRODUCT_IMAGE,
@@ -154,20 +147,12 @@ export async function handleGetProducts(request, env) {
       };
     });
 
-    const categoryNames = [...new Set(products.map((p) => p.category))].filter(
-      (c) => c && c !== 'Uncategorized'
+    // Top-level categories that hold at least one product, each with its
+    // subcategories in `children`.
+    const categoryObjects = buildCategoryTree(
+      categoryIndex,
+      sellableItems.map((item) => item.item_data)
     );
-
-    const categoryObjects = categoryNames
-      .map((name) => {
-        const entry = Object.entries(categoryMap).find(([, info]) => info.name === name);
-        if (entry) {
-          const [id, info] = entry;
-          return { id, name: info.name, image: info.image, slug: slugify(info.name) };
-        }
-        return { id: null, name, image: null, slug: slugify(name) };
-      })
-      .sort((a, b) => a.name.localeCompare(b.name));
 
     const responseData = { products, categories: categoryObjects, count: products.length };
     setCachedCatalog(responseData);
@@ -277,18 +262,8 @@ export async function handleGetCategories(request, env) {
       imageMap[image.id] = image.image_data?.url || null;
     }
 
-    const categories = categoryObjects
-      .filter((obj) => obj.type === 'CATEGORY' && obj.category_data)
-      .map((category) => ({
-        id: category.id,
-        name: category.category_data.name,
-        description: category.category_data.description || '',
-        image: category.category_data.image_ids?.[0]
-          ? imageMap[category.category_data.image_ids[0]]
-          : null,
-        slug: slugify(category.category_data.name),
-      }))
-      .sort((a, b) => a.name.localeCompare(b.name));
+    // Top-level categories, each with its subcategories in `children`.
+    const categories = buildCategoryTree(indexCategories(categoryObjects, imageMap));
 
     return json(
       { categories, count: categories.length },

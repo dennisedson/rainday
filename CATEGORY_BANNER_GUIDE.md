@@ -38,13 +38,38 @@ uses it, instead of rendering an empty banner.
 
 Publish the page when you are done.
 
+### Subcategories
+
+Subcategories come straight from Square. In Square, open a category and set
+its **Parent category** (for example, put Hoops under Earrings). Then put
+items in the subcategory. That is all the site needs:
+
+- The nav gets a dropdown on Earrings (an accordion in the phone menu)
+  listing its subcategories, in the order Square shows them.
+- The Earrings page shows the subcategories as chips under the banner, plus
+  a breadcrumb (Shop / Earrings / Hoops).
+- An item filed under Hoops also shows on the Earrings page.
+
+Categories with no subcategories stay plain links, with no dropdown. A
+subcategory shows only once it holds at least one item, so an empty one never
+leads to an empty page. The nav shows two levels; an item filed deeper still
+shows on every page above it.
+
+A subcategory page uses the subcategory’s own image and Square text when it
+has them, otherwise its parent category’s. To give one custom copy, add a
+**Category Custom Content** entry with the subcategory’s name (e.g. `Hoops`).
+
+Subcategory pages live at `/shop?category=Earrings&subcategory=Hoops`.
+
 ### What wins, when
 
-1. Custom Banner Image for that category (Category Custom Content)
-2. Shop All Cover Photo — Shop All only
-3. The category’s image in Square
-4. Fallback Cover Photo
-5. A built-in default
+1. Custom Banner Image for that subcategory (Category Custom Content)
+2. The subcategory’s image in Square
+3. Custom Banner Image for that category (Category Custom Content)
+4. Shop All Cover Photo — Shop All only
+5. The category’s image in Square
+6. Fallback Cover Photo
+7. A built-in default
 
 ---
 
@@ -83,7 +108,7 @@ const categoryContent = {
 ### What You Can Edit:
 
 - ✅ **Description text** - The paragraph below the title
-- ❌ **Title** - Matches Square category name (auto-generated)
+- ❌ **Title** - Matches the Square category (or subcategory) name
 - ❌ **Image** - Comes from Square (edit in Square dashboard)
 
 ### Adding New Categories:
