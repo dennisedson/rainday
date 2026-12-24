@@ -128,6 +128,7 @@ Square is the source of truth. Typical workflow:
 
 - **Categories**
   - Assign products to the right Square category
+  - To add subcategories (e.g. Hoops under Earrings), set the category's **Parent category** in Square. The site's nav dropdowns and the category page chips update by themselves; see `CATEGORY_BANNER_GUIDE.md`.
   - If you add a new category, also:
     - Add it to the homepage **Category Grid** (so shoppers can find it)
     - Add a **Category Banner override** on the Shop page if you want custom copy

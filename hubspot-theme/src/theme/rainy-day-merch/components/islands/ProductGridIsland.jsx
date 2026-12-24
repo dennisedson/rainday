@@ -1,6 +1,13 @@
 import { useState, useEffect } from 'react';
 import ProductCard from '../shared/ProductCard';
 import { get } from '../../utils/api';
+import {
+  sameCategory,
+  findCategory,
+  readCategoryParams,
+  setCategoryParams,
+  onCategoryParamsChange,
+} from '../../utils/categories';
 
 /**
  * ProductGridIsland - Client-side component for fetching and displaying products
@@ -13,6 +20,7 @@ export default function ProductGridIsland({ sectionTitle, sortBy, columnsDesktop
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [activeCategory, setActiveCategory] = useState(null);
+  const [activeSubcategory, setActiveSubcategory] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
 
   // Handle add to cart
@@ -64,20 +72,32 @@ export default function ProductGridIsland({ sectionTitle, sortBy, columnsDesktop
     console.log(`Added ${product.title} to cart`);
   };
   
-  // Check URL for category and search parameters
+  // Check URL for category, subcategory and search parameters, and follow
+  // changes made in place (the chips below) or through back and forward
   useEffect(() => {
     const urlParams = new URLSearchParams(window.location.search);
-    const urlCategory = urlParams.get('category');
     const urlSearch = urlParams.get('search');
-    console.log('[ProductGridIsland] URL Category:', urlCategory);
-    console.log('[ProductGridIsland] URL Search:', urlSearch);
-    if (urlCategory) {
-      setActiveCategory(urlCategory);
-    }
+    const applyCategory = ({ category, subcategory }) => {
+      setActiveCategory(category);
+      setActiveSubcategory(subcategory);
+    };
+    applyCategory(readCategoryParams());
     if (urlSearch) {
       setSearchQuery(urlSearch);
     }
+    return onCategoryParamsChange((params) => {
+      applyCategory(params);
+      setSearchQuery(new URLSearchParams(window.location.search).get('search') || '');
+    });
   }, []);
+
+  // Switch category or subcategory in place, keeping the URL and the banner in step
+  const selectCategory = (category, subcategory = null) => {
+    setActiveCategory(category);
+    setActiveSubcategory(subcategory);
+    setSearchQuery('');
+    setCategoryParams({ category, subcategory });
+  };
 
   // Update page meta when category or search changes
   useEffect(() => {
@@ -111,8 +131,9 @@ export default function ProductGridIsland({ sectionTitle, sortBy, columnsDesktop
       }
       ogDescription.content = `Search results for "${searchQuery}" at ${siteName}`;
     } else if (activeCategory) {
+      const pageCategory = activeSubcategory || activeCategory;
       // Update page title
-      document.title = `${activeCategory} - ${siteName}`;
+      document.title = `${pageCategory} - ${siteName}`;
       
       // Update meta description
       let metaDescription = document.querySelector('meta[name="description"]');
@@ -121,7 +142,7 @@ export default function ProductGridIsland({ sectionTitle, sortBy, columnsDesktop
         metaDescription.name = 'description';
         document.head.appendChild(metaDescription);
       }
-      metaDescription.content = `Shop ${activeCategory} products at ${siteName}. Handcrafted with care, designed to inspire.`;
+      metaDescription.content = `Shop ${pageCategory} products at ${siteName}. Handcrafted with care, designed to inspire.`;
 
       // Update Open Graph tags for social sharing
       let ogTitle = document.querySelector('meta[property="og:title"]');
@@ -130,7 +151,7 @@ export default function ProductGridIsland({ sectionTitle, sortBy, columnsDesktop
         ogTitle.setAttribute('property', 'og:title');
         document.head.appendChild(ogTitle);
       }
-      ogTitle.content = `${activeCategory} - ${siteName}`;
+      ogTitle.content = `${pageCategory} - ${siteName}`;
 
       let ogDescription = document.querySelector('meta[property="og:description"]');
       if (!ogDescription) {
@@ -138,9 +159,9 @@ export default function ProductGridIsland({ sectionTitle, sortBy, columnsDesktop
         ogDescription.setAttribute('property', 'og:description');
         document.head.appendChild(ogDescription);
       }
-      ogDescription.content = `Shop ${activeCategory} products at ${siteName}`;
+      ogDescription.content = `Shop ${pageCategory} products at ${siteName}`;
     }
-  }, [activeCategory, searchQuery, siteName]);
+  }, [activeCategory, activeSubcategory, searchQuery, siteName]);
   
   // Fetch products from Vercel API
   useEffect(() => {
@@ -159,6 +180,11 @@ export default function ProductGridIsland({ sectionTitle, sortBy, columnsDesktop
           title: product.name,
           description: product.description || '',
           category: product.category === 'uncategorized' ? '' : product.category,
+          // Every category the product is in, parents of its subcategories
+          // included. Older API responses only have the one category.
+          categoryNames: product.categoryNames && product.categoryNames.length
+            ? product.categoryNames
+            : [product.category],
           price: product.price,
           rating: 0,
           reviewCount: 0,
@@ -185,30 +211,19 @@ export default function ProductGridIsland({ sectionTitle, sortBy, columnsDesktop
   // Filter products by category and search query
   let filteredProducts = products;
 
-  console.log('[ProductGridIsland] Filter category:', activeCategory);
+  console.log('[ProductGridIsland] Filter category:', activeCategory, activeSubcategory);
   console.log('[ProductGridIsland] Search query:', searchQuery);
   console.log('[ProductGridIsland] Total products:', products.length);
 
-  // Filter by category (from URL or state)
+  // Filter by category and subcategory (from URL or state). A product
+  // filed under a subcategory also belongs to its parent category, so it
+  // shows on both pages. Names match loosely, singular or plural.
+  const inCategory = (product, name) => product.categoryNames.some((n) => sameCategory(n, name));
   if (activeCategory && activeCategory !== 'all') {
-    filteredProducts = filteredProducts.filter(p => {
-      // Flexible match: exact match OR singular/plural variations
-      const productCat = p.category.toLowerCase();
-      const filterCat = activeCategory.toLowerCase();
-
-      // Exact match
-      let match = productCat === filterCat;
-
-      // Also match if one is singular and other is plural (e.g., "necklace" matches "necklaces")
-      if (!match) {
-        const productCatSingular = productCat.replace(/s$/, '');
-        const filterCatSingular = filterCat.replace(/s$/, '');
-        match = productCatSingular === filterCatSingular;
-      }
-
-      console.log(`[ProductGridIsland] Checking "${p.title}" (${p.category}) against "${activeCategory}": ${match}`);
-      return match;
-    });
+    filteredProducts = filteredProducts.filter((p) => inCategory(p, activeCategory));
+  }
+  if (activeCategory && activeSubcategory) {
+    filteredProducts = filteredProducts.filter((p) => inCategory(p, activeSubcategory));
   }
   
   // Filter by search query (searches in product name and description)
@@ -262,35 +277,50 @@ export default function ProductGridIsland({ sectionTitle, sortBy, columnsDesktop
         </div>
       )}
 
-      {/* Category Filter */}
-      {!loading && !error && categories.length > 0 && (
-        <div className="mb-8 flex flex-wrap items-center gap-2">
-          <span className="text-sm font-medium text-gray-700">Filter by:</span>
-          <button
-            onClick={() => setActiveCategory(null)}
-            className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-              !activeCategory
-                ? 'bg-primary text-white'
-                : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-            }`}
-          >
-            All Products
-          </button>
-          {categories.map((category) => (
-            <button
-              key={category.name}
-              onClick={() => setActiveCategory(category.name)}
-              className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-                activeCategory === category.name
-                  ? 'bg-primary text-white'
-                  : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-              }`}
-            >
-              {category.name}
-            </button>
-          ))}
-        </div>
-      )}
+      {/* Category Filter: a category with subcategories gets its subcategories
+          as chips; anywhere else the chips switch between top-level categories */}
+      {!loading && !error && categories.length > 0 && (() => {
+        const currentCategory = findCategory(categories, activeCategory);
+        const subcategories = currentCategory?.children || [];
+        const chips = subcategories.length > 0
+          ? [
+              { label: `All ${currentCategory.name}`, on: !activeSubcategory,
+                pick: () => selectCategory(currentCategory.name) },
+              ...subcategories.map((sub) => ({
+                label: sub.name,
+                on: sameCategory(sub.name, activeSubcategory),
+                pick: () => selectCategory(currentCategory.name, sub.name),
+              })),
+            ]
+          : [
+              { label: 'All Products', on: !activeCategory, pick: () => selectCategory(null) },
+              ...categories.map((category) => ({
+                label: category.name,
+                on: sameCategory(category.name, activeCategory),
+                pick: () => selectCategory(category.name),
+              })),
+            ];
+        return (
+          <div className="mb-8 flex flex-wrap items-center gap-2">
+            <span className="text-sm font-medium text-gray-700 mr-1">Filter by:</span>
+            {chips.map((chip) => (
+              <button
+                key={chip.label}
+                type="button"
+                onClick={chip.pick}
+                aria-pressed={chip.on}
+                className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
+                  chip.on
+                    ? 'bg-primary text-white'
+                    : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                }`}
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div>
+        );
+      })()}
 
       {/* Loading State */}
       {loading && (
